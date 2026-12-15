@@ -5,9 +5,9 @@ text-based sword fighting game
 ## The board
 
 ``` Text
-   High guard     Low guard
-             \   /
-            ..Λ.V.
+   High guard   Low guard
+            \   /
+            .Λ.V.
            /    •
           /      \
 Open space        Wounded
