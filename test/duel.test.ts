@@ -2,7 +2,12 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { createDuel, resolveRound } from '../src/domain/duel.ts'
 import { HIGH_GUARD, LOW_GUARD } from '../src/domain/types.ts'
-import { SPECIAL_ATTACK_PLAYS } from '../src/domain/plays.ts'
+import {
+    SPECIAL_ATTACK_PLAYS,
+    getAvailablePlays,
+    getValidSecondPlays,
+    validateRoundSelection,
+} from '../src/domain/plays.ts'
 import { renderBoard } from '../src/domain/board.ts'
 
 describe('Duel Engine', () => {
@@ -151,5 +156,128 @@ describe('Duel Engine', () => {
         assert.equal(r1.stateAfter.warriors[0].setAsideCard, null)
         assert.equal(r1.stateAfter.warriors[1].specialAttack, null)
         assert.equal(r1.stateAfter.warriors[1].setAsideCard, null)
+    })
+
+    it('pairs advance/retreat and dash/change position as double-sided cards and rejects both sides in one round', () => {
+        const duel = createDuel(() => 0)
+        const red = duel.warriors[0]
+
+        const afterAdvance = getValidSecondPlays(red, 'advance').map((p) => p.name)
+        assert.ok(!afterAdvance.includes('advance'))
+        assert.ok(!afterAdvance.includes('retreat'))
+        assert.ok(afterAdvance.includes('dash'))
+
+        const afterDash = getValidSecondPlays(red, 'dash').map((p) => p.name)
+        assert.ok(!afterDash.includes('dash'))
+        assert.ok(!afterDash.includes('change position'))
+        assert.ok(afterDash.includes('advance'))
+
+        assert.throws(() => validateRoundSelection(red, ['advance', 'retreat']), /same card/i)
+        assert.throws(() => validateRoundSelection(red, ['dash', 'change position']), /same card/i)
+        assert.throws(
+            () =>
+                resolveRound(duel, [
+                    ['advance', 'retreat'],
+                    ['dash', 'retreat'],
+                ]),
+            /same card/i,
+        )
+    })
+
+    it('sets aside the Action 2 card for one round and returns the previous Set Aside card to hand', () => {
+        const duel = createDuel(() => 0)
+
+        // Round 1: Red plays advance then dash (move-shift).
+        const r1 = resolveRound(duel, [
+            ['advance', 'dash'],
+            ['advance', 'high attack'],
+        ])
+
+        const redAfterR1 = r1.stateAfter.warriors[0]
+        assert.equal(redAfterR1.setAsideCard, 'move-shift')
+        const availR2 = getAvailablePlays(redAfterR1).map((p) => p.name)
+        assert.ok(!availR2.includes('dash'))
+        assert.ok(!availR2.includes('change position'))
+
+        assert.throws(
+            () =>
+                resolveRound(r1.stateAfter, [
+                    ['dash', 'advance'],
+                    ['advance', 'low attack'],
+                ]),
+            /cannot play "dash"/i,
+        )
+
+        // Round 2: Red plays advance then high attack -> move-shift returns to hand, high attack is set aside
+        const r2 = resolveRound(r1.stateAfter, [
+            ['advance', 'high attack'],
+            ['retreat', 'low attack'],
+        ])
+        const redAfterR2 = r2.stateAfter.warriors[0]
+        assert.equal(redAfterR2.setAsideCard, 'high attack')
+        const availR3 = getAvailablePlays(redAfterR2).map((p) => p.name)
+        assert.ok(availR3.includes('dash'))
+        assert.ok(availR3.includes('change position'))
+        assert.ok(!availR3.includes('high attack'))
+    })
+
+    it('switches guard after fierce attack and subtle attack even on miss or Clash', () => {
+        const base = createDuel(() => 0)
+        // Red at 0 (Low Guard) with fierce attack (hits +2, +3), Blue at 4 (High Guard) with subtle attack (hits 0, +1).
+        // Distance is +4: both miss! Both should still auto-switch guard.
+        const duel = {
+            ...base,
+            warriors: [
+                { ...base.warriors[0], position: 0, guard: LOW_GUARD, specialAttack: 'fierce attack' as const },
+                { ...base.warriors[1], position: 4, guard: HIGH_GUARD, specialAttack: 'subtle attack' as const },
+            ] as const,
+        }
+
+        const r1 = resolveRound(duel, [
+            ['fierce attack', 'advance'],
+            ['subtle attack', 'advance'],
+        ])
+        assert.equal(r1.action1.stateAfter.warriors[0].wounds, 0)
+        assert.equal(r1.action1.stateAfter.warriors[1].wounds, 0)
+        assert.equal(r1.action1.stateAfter.warriors[0].guard, HIGH_GUARD)
+        assert.equal(r1.action1.stateAfter.warriors[1].guard, LOW_GUARD)
+        assert.equal(r1.stateAfter.warriors[0].specialAttack, null)
+        assert.equal(r1.stateAfter.warriors[1].specialAttack, null)
+
+        // Clash case: Red at 2 (High Guard) with subtle attack (hits 0, +1), Blue at 2 (High Guard) with balanced strike (hits 0).
+        // Both hit at 0 -> Clash (0 wounds), Red still switches to Low Guard.
+        const clashDuel = {
+            ...base,
+            warriors: [
+                { ...base.warriors[0], position: 2, guard: HIGH_GUARD, specialAttack: 'subtle attack' as const },
+                { ...base.warriors[1], position: 2, guard: HIGH_GUARD, specialAttack: null },
+            ] as const,
+        }
+        const r2 = resolveRound(clashDuel, [
+            ['subtle attack', 'advance'],
+            ['balanced strike', 'advance'],
+        ])
+        assert.equal(r2.action1.stateAfter.warriors[0].wounds, 0)
+        assert.equal(r2.action1.stateAfter.warriors[1].wounds, 0)
+        assert.equal(r2.action1.stateAfter.warriors[0].guard, LOW_GUARD)
+    })
+
+    it('counterattack does nothing when opponent does not land an attack', () => {
+        const base = createDuel(() => 0)
+        const duel = {
+            ...base,
+            warriors: [
+                { ...base.warriors[0], position: 0, guard: HIGH_GUARD, specialAttack: 'counterattack' as const },
+                { ...base.warriors[1], position: 4, guard: HIGH_GUARD, specialAttack: null },
+            ] as const,
+        }
+
+        const r1 = resolveRound(duel, [
+            ['counterattack', 'advance'],
+            ['advance', 'dash'],
+        ])
+        assert.equal(r1.action1.stateAfter.warriors[0].wounds, 0)
+        assert.equal(r1.action1.stateAfter.warriors[1].wounds, 0)
+        assert.equal(r1.stateAfter.warriors[0].specialAttack, null)
     })
 })

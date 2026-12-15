@@ -326,19 +326,18 @@ function resolveAction(
 
 function updateWarriorAfterRound(
     warrior: WarriorState,
-    secondPlayName: PlayName,
+    selection: RoundSelection,
 ): WarriorState {
+    const [firstPlayName, secondPlayName] = selection
+    const firstPlay = getPlay(firstPlayName)
     const secondPlay = getPlay(secondPlayName)
-    if (secondPlay.type === 'special attack') {
-        return {
-            ...warrior,
-            specialAttack: null,
-            setAsideCard: null,
-        }
-    }
+    const usedSpecial =
+        firstPlay.type === 'special attack' || secondPlay.type === 'special attack'
     return {
         ...warrior,
-        setAsideCard: getCardId(secondPlayName),
+        specialAttack: usedSpecial ? null : warrior.specialAttack,
+        setAsideCard:
+            secondPlay.type === 'special attack' ? null : getCardId(secondPlayName),
     }
 }
 
@@ -373,8 +372,8 @@ export function resolveRound(
                   ...endState,
                   round: state.round + 1,
                   warriors: [
-                      updateWarriorAfterRound(endState.warriors[0], selections[0][1]),
-                      updateWarriorAfterRound(endState.warriors[1], selections[1][1]),
+                      updateWarriorAfterRound(endState.warriors[0], selections[0]),
+                      updateWarriorAfterRound(endState.warriors[1], selections[1]),
                   ],
               }
 
