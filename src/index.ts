@@ -29,9 +29,15 @@ async function main(): Promise<void> {
     }
 
     while (state.winner === null) {
+        const [red, blue] = state.warriors
         log.message(`\n${pc.bold(`--- Round ${state.round} ---`)}\n${renderBoard(state, { color: true })}`)
+        log.info(
+            `${pc.red('Red')}: ${red.guard} | Wounds: ${red.wounds}/2 | Set Aside: ${red.setAsideCard ?? 'none'} | Special: ${red.specialAttack ?? 'none'}`,
+        )
+        log.info(
+            `${pc.blue('Blue')}: ${blue.guard} | Wounds: ${blue.wounds}/2 | Set Aside: ${blue.setAsideCard ?? 'none'}`,
+        )
 
-        const red = state.warriors[0]
         const firstOptions = getAvailablePlays(red).map(formatPlayOption)
         const action1 = await select({
             message: 'Choose Action 1:',
@@ -59,12 +65,14 @@ async function main(): Promise<void> {
         for (const event of outcome.action1.events) {
             log.step(event)
         }
+        log.message(renderBoard(outcome.action1.stateAfter, { color: true }))
 
         if (outcome.action2) {
             log.info(`Action 2: Red [${outcome.action2.plays[0]}] vs Blue [${outcome.action2.plays[1]}]`)
             for (const event of outcome.action2.events) {
                 log.step(event)
             }
+            log.message(renderBoard(outcome.action2.stateAfter, { color: true }))
         }
 
         state = outcome.stateAfter
